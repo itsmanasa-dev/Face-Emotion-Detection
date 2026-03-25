@@ -1,57 +1,70 @@
 import streamlit as st
-from deepface import DeepFace
 import cv2
+from deepface import DeepFace
 import numpy as np
-from PIL import Image
-import pandas as pd
-import plotly.express as px
 
-# Page Config
-st.set_page_config(page_title="AI Emotion Detector", layout="wide")
-st.title("🧠 Real-time Facial Emotion Analysis")
+st.set_page_config(page_title="Live AI Emotion Detector", layout="wide")
 
-# Sidebar
-st.sidebar.header("Settings")
-mode = st.sidebar.selectbox("Choose Input", ["Webcam Snapshot", "Upload Image"])
+st.title("😊 Real-time Face Emotion Detection")
+st.write("Click 'Start' to open your webcam and see the AI analyze your emotions live.")
 
-# Function to analyze emotion
-def analyze_emotion(img):
-    try:
-        # DeepFace analysis
-        results = DeepFace.analyze(img, actions=['emotion'], enforce_detection=False)
-        return results[0]
-    except Exception as e:
-        return None
+# Create two columns: one for the video, one for the results
+col1, col2 = st.columns([2, 1])
 
-# Logic
-img_file = None
-if mode == "Webcam Snapshot":
-    img_file = st.camera_input("Take a photo")
-else:
-    img_file = st.file_uploader("Upload an image", type=['jpg', 'png', 'jpeg'])
+with col2:
+    st.subheader("Instructions")
+    st.info("1. Click 'Start Webcam'\n2. Look at the camera\n3. Press 'Stop' to end the session")
+    status_text = st.empty()
 
-if img_file:
-    # Convert file to image
-    image = Image.open(img_file)
-    img_array = np.array(image)
+# Add a Start/Stop button
+run = st.checkbox('Start Webcam')
+
+# 1. Initialize Webcam
+FRAME_WINDOW = col1.image([]) # This creates a placeholder for the video
+camera = cv2.VideoCapture(0)
+
+# Variables for optimization
+frame_count = 0
+last_emotion = "Detecting..."
+
+while run:
+    ret, frame = camera.read()
+    if not ret:
+        st.error("Failed to access webcam.")
+        break
+
+    # Convert the frame to RGB (OpenCV uses BGR, Streamlit needs RGB)
+    frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
     
-    col1, col2 = st.columns(2)
-    
-    with col1:
-        st.image(image, caption="Processed Image", use_container_width=True)
-    
-    with col2:
-        with st.spinner("AI is thinking..."):
-            result = analyze_emotion(img_array)
+    # 2. Performance Optimization: Only analyze every 5th frame
+    if frame_count % 5 == 0:
+        try:
+            # Analyze frame
+            results = DeepFace.analyze(frame_rgb, actions=['emotion'], enforce_detection=False)
             
-            if result:
-                emotion = result['dominant_emotion']
-                st.success(f"Dominant Emotion: **{emotion.upper()}**")
-                
-                # Create a bar chart of all emotions
-                probs = result['emotion']
-                df = pd.DataFrame(list(probs.items()), columns=['Emotion', 'Confidence'])
-                fig = px.bar(df, x='Emotion', y='Confidence', color='Confidence', title="Emotion Breakdown")
-                st.plotly_chart(fig)
-            else:
-                st.error("Could not detect a face clearly.")
+            # Get data for the first face detected
+            res = results[0]
+            last_emotion = res['dominant_emotion']
+            
+            # Draw rectangle on the face
+            x, y, w, h = res['region']['x'], res['region']['y'], res['region']['w'], res['region']['h']
+            cv2.rectangle(frame_rgb, (x, y), (x + w, y + h), (0, 255, 0), 4)
+            
+            # Add text label
+            cv2.putText(frame_rgb, last_emotion.upper(), (x, y - 10), 
+                        cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 255, 0), 3)
+            
+        except Exception as e:
+            pass # Skip frames where no face is found
+
+    # 3. Update the UI
+    FRAME_WINDOW.image(frame_rgb)
+    status_text.metric("Detected Emotion", last_emotion.capitalize())
+    
+    frame_count += 1
+
+else:
+    st.write("Webcam is currently OFF")
+    camera.release()
+
+camera.release()
